@@ -40,6 +40,7 @@ def valid_fields():
     return {
         "corrected_text": "Yesterday I went to school.",
         "explanation_pt": "Use 'went' para falar de ontem.",
+        "meaning_pt": "Você conta que foi à escola no dia anterior.",
         "reply_en": "What did you learn at school?",
     }
 
@@ -58,12 +59,14 @@ def test_sends_the_tutor_contract_to_the_local_server(monkeypatch, tutor_request
     http_request, timeout = calls[0]
     payload = json.loads(http_request.data)
     assert response.corrected_text == valid_fields["corrected_text"]
+    assert response.meaning_pt == valid_fields["meaning_pt"]
     assert http_request.full_url == "http://127.0.0.1:18080/v1/chat/completions"
     assert timeout == 180
     assert payload["messages"][1]["content"] == tutor_request.message
     assert payload["response_format"]["schema"]["required"] == [
         "corrected_text",
         "explanation_pt",
+        "meaning_pt",
         "reply_en",
     ]
 
@@ -73,6 +76,7 @@ def test_retries_once_after_a_response_fails_validation(monkeypatch, tutor_reque
         server_response(
             corrected_text="BANANA",
             explanation_pt="A frase está correta.",
+            meaning_pt="Uma fruta é mencionada.",
             reply_en="What would you like to learn?",
         ),
         server_response(**valid_fields),
@@ -96,6 +100,7 @@ def test_rejects_the_turn_after_two_invalid_responses(monkeypatch, tutor_request
     invalid = {
         "corrected_text": "BANANA",
         "explanation_pt": "A frase está correta.",
+        "meaning_pt": "Uma fruta é mencionada.",
         "reply_en": "What would you like to learn?",
     }
 
@@ -149,7 +154,9 @@ def test_sends_recent_chat_history_with_the_new_tutor_request(monkeypatch, valid
     LlamaCppTutor().respond(TutorRequest(message="Yesterday I go to school."), history=history)
 
     assert calls[0]["messages"][1]["content"] == "I goed to work."
-    assert json.loads(calls[0]["messages"][2]["content"])["reply_en"] == "How was your day at work?"
+    historical_response = json.loads(calls[0]["messages"][2]["content"])
+    assert historical_response["reply_en"] == "How was your day at work?"
+    assert "meaning_pt" not in historical_response
     assert calls[0]["messages"][3]["content"] == "Yesterday I go to school."
 
 
@@ -166,20 +173,75 @@ def test_disables_reply_generation_when_requested(monkeypatch, tutor_request, va
     response = LlamaCppTutor().respond(tutor_request, include_reply=False)
 
     assert response.reply_en == ""
+    assert response.meaning_pt == valid_fields["meaning_pt"]
     assert "Do not continue the conversation" in calls[0]["messages"][0]["content"]
     assert calls[0]["response_format"]["schema"]["properties"]["reply_en"] == {"type": "string", "const": ""}
 
 
+def test_retries_when_the_model_omits_meaning_with_reply_disabled(monkeypatch, tutor_request, valid_fields):
+    complete = {**valid_fields, "reply_en": ""}
+    missing_meaning = {key: value for key, value in complete.items() if key != "meaning_pt"}
+    responses = iter((missing_meaning, complete))
+    monkeypatch.setattr(
+        "linguaforge.llama_cpp.urlopen",
+        lambda http_request, timeout: server_response(**next(responses)),
+    )
+
+    response = LlamaCppTutor().respond(tutor_request, include_reply=False)
+
+    assert response.meaning_pt == complete["meaning_pt"]
+    assert response.reply_en == ""
+
+
+def test_reports_no_edit_without_repeating_a_misleading_grammar_explanation(monkeypatch):
+    original = "I saw her duck."
+    meaning = "Você viu o pato dela ou a viu se abaixar?"
+    monkeypatch.setattr(
+        "linguaforge.llama_cpp.urlopen",
+        lambda http_request, timeout: server_response(
+            corrected_text=original,
+            explanation_pt="Troquei um substantivo por um verbo.",
+            meaning_pt=meaning,
+            reply_en="",
+        ),
+    )
+
+    response = LlamaCppTutor().respond(TutorRequest(original), include_reply=False)
+
+    assert response.corrected_text == original
+    assert response.explanation_pt == "A frase foi mantida."
+    assert response.meaning_pt == meaning
+
+
+def test_keeps_a_swear_word_in_the_correction_and_its_explanation_of_meaning(monkeypatch):
+    original = "That were fucking awesome!"
+    corrected = "That was fucking awesome!"
+    meaning = "Você demonstra muito entusiasmo; 'fucking' intensifica o elogio em um tom informal."
+
+    def fake_urlopen(http_request, timeout):
+        payload = json.loads(http_request.data)
+        assert payload["messages"][-1]["content"] == original
+        return server_response(
+            corrected_text=corrected, explanation_pt="Com 'that', use 'was'.", meaning_pt=meaning, reply_en="",
+        )
+
+    monkeypatch.setattr("linguaforge.llama_cpp.urlopen", fake_urlopen)
+
+    response = LlamaCppTutor().respond(TutorRequest(original), include_reply=False)
+
+    assert response.corrected_text == corrected
+    assert response.meaning_pt == meaning
+    assert response.reply_en == ""
+
+
 def test_translates_a_text_without_sending_chat_history(monkeypatch):
-    response_fields = {
-        "translation": "Como você está?",
-        "interpretation_pt": "Saudação informal.",
-    }
     calls = []
 
     def fake_urlopen(http_request, timeout):
         calls.append(json.loads(http_request.data))
-        return server_response(**response_fields)
+        if len(calls) == 1:
+            return server_response(ambiguous=False, interpretations=[], readings=[])
+        return server_response(translations=["Como você está?"], interpretation_pt="Saudação informal.")
 
     monkeypatch.setattr("linguaforge.llama_cpp.urlopen", fake_urlopen)
 
@@ -188,8 +250,58 @@ def test_translates_a_text_without_sending_chat_history(monkeypatch):
     )
 
     assert response.translation == "Como você está?"
-    assert len(calls[0]["messages"]) == 2
-    assert "Source language: en." in calls[0]["messages"][1]["content"]
+    assert len(calls) == 2
+    for call in calls:
+        assert len(call["messages"]) == 2
+        assert "Source language: en." in call["messages"][1]["content"]
+    assert "interpretations" in calls[0]["response_format"]["schema"]["required"]
+    assert "translations" in calls[1]["response_format"]["schema"]["required"]
+
+
+def test_translates_the_anchored_source_reading_instead_of_the_typo(monkeypatch):
+    translations = []
+
+    def fake_urlopen(http_request, timeout):
+        payload = json.loads(http_request.data)
+        if "readings" in payload["response_format"]["schema"]["required"]:
+            return server_response(ambiguous=False, readings=[], interpretations=[
+                {"original": "walet", "interpreted_as": "wallet", "kind": "typo", "reason_pt": "", "source_quote": ""},
+            ])
+        translations.append(json.loads(payload["messages"][1]["content"].split("\n\n", 1)[1]))
+        return server_response(translations=["Esqueci minha carteira em casa."], interpretation_pt="")
+
+    monkeypatch.setattr("linguaforge.llama_cpp.urlopen", fake_urlopen)
+
+    response = LlamaCppTranslator().translate(TranslationRequest("I forgot my walet at home.", "en", "pt"))
+
+    assert translations == [["I forgot my wallet at home."]]
+    assert response.interpretations[0].original == "walet"
+    assert response.translation == "Esqueci minha carteira em casa."
+
+
+@pytest.mark.parametrize(
+    "source,target,text,translated",
+    [
+        ("pt", "en", "Que merda, perdi o ônibus.", "Shit, I missed the bus."),
+        ("en", "pt", "That was fucking awesome!", "Isso foi bom pra caralho!"),
+    ],
+)
+def test_keeps_profanity_when_passing_the_source_review_to_translation(monkeypatch, source, target, text, translated):
+    def fake_urlopen(http_request, timeout):
+        payload = json.loads(http_request.data)
+        content = payload["messages"][1]["content"].split("\n\n", 1)[1]
+        if "readings" in payload["response_format"]["schema"]["required"]:
+            assert content == text
+            return server_response(ambiguous=False, interpretations=[], readings=[])
+        assert json.loads(content) == [text]
+        return server_response(translations=[translated], interpretation_pt="")
+
+    monkeypatch.setattr("linguaforge.llama_cpp.urlopen", fake_urlopen)
+
+    response = LlamaCppTranslator().translate(TranslationRequest(text, source, target))
+
+    assert response.translation == translated
+    assert response.interpretations == ()
 
 
 def test_rejects_a_malformed_translation_response(monkeypatch):
@@ -202,6 +314,27 @@ def test_rejects_a_malformed_translation_response(monkeypatch):
         LlamaCppTranslator().translate(
             TranslationRequest(text="Hello", source_language="en", target_language="pt")
         )
+
+
+def test_retries_an_incomplete_set_of_translation_choices(monkeypatch):
+    animal = {"reading_pt": "O animal", "source_text": "I saw her pet duck."}
+    movement = {"reading_pt": "O movimento", "source_text": "I saw her bend down."}
+    responses = iter(([animal], [animal, movement]))
+    calls = []
+
+    def fake_urlopen(http_request, timeout):
+        calls.append(json.loads(http_request.data))
+        if len(calls) < 3:
+            return server_response(ambiguous=True, interpretations=[], readings=next(responses))
+        return server_response(translations=["Eu vi o pato dela.", "Eu a vi se abaixar."], interpretation_pt="")
+
+    monkeypatch.setattr("linguaforge.llama_cpp.urlopen", fake_urlopen)
+
+    response = LlamaCppTranslator().translate(TranslationRequest("I saw her duck.", "en", "pt"))
+
+    assert [item.translation for item in response.alternatives] == ["Eu vi o pato dela.", "Eu a vi se abaixar."]
+    assert response.translation == ""
+    assert "complete valid JSON" in calls[1]["messages"][0]["content"]
 
 
 @pytest.mark.parametrize("adapter", ["tutor", "translator"])
@@ -237,7 +370,7 @@ def test_retries_malformed_json_once_then_accepts_valid_response(monkeypatch, tu
 
 @pytest.mark.parametrize("adapter", ["tutor", "translator"])
 def test_rejects_truncated_output_even_when_json_is_valid(monkeypatch, adapter, valid_fields):
-    fields = valid_fields if adapter == "tutor" else {"translation": "Olá", "interpretation_pt": ""}
+    fields = valid_fields if adapter == "tutor" else {"ambiguous": False, "interpretations": [], "readings": []}
     body = {"choices": [{"finish_reason": "length", "message": {"content": json.dumps(fields)}}]}
     monkeypatch.setattr(
         "linguaforge.llama_cpp.urlopen", lambda request, timeout: FakeHttpResponse(json.dumps(body).encode())
@@ -251,17 +384,19 @@ def test_rejects_truncated_output_even_when_json_is_valid(monkeypatch, adapter, 
 
 
 def test_rejects_empty_translation_but_allows_empty_interpretation(monkeypatch):
-    monkeypatch.setattr(
-        "linguaforge.llama_cpp.urlopen",
-        lambda request, timeout: server_response(translation="  ", interpretation_pt=""),
-    )
+    translated = "  "
+
+    def fake_urlopen(http_request, timeout):
+        payload = json.loads(http_request.data)
+        if "readings" in payload["response_format"]["schema"]["required"]:
+            return server_response(ambiguous=False, interpretations=[], readings=[])
+        return server_response(translations=[translated], interpretation_pt="")
+
+    monkeypatch.setattr("linguaforge.llama_cpp.urlopen", fake_urlopen)
     with pytest.raises(TranslationResponseRejected):
         LlamaCppTranslator().translate(TranslationRequest("Hello", "en", "pt"))
 
-    monkeypatch.setattr(
-        "linguaforge.llama_cpp.urlopen",
-        lambda request, timeout: server_response(translation="Olá", interpretation_pt=""),
-    )
+    translated = "Olá"
     assert LlamaCppTranslator().translate(TranslationRequest("Hello", "en", "pt")).translation == "Olá"
 
 

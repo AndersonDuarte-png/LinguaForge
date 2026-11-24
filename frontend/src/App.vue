@@ -2,6 +2,8 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useChats } from './chatState.js'
 import AppDialog from './AppDialog.vue'
+import TutorFeedback from './TutorFeedback.vue'
+import TranslationResult from './TranslationResult.vue'
 
 const chatState = useChats()
 const {
@@ -31,6 +33,7 @@ const targetLanguage = computed({
   set: (value) => { sourceLanguage.value = value === 'en' ? 'pt' : 'en' },
 })
 const translationResult = ref(null)
+const translationChoice = ref(null)
 const translationError = ref('')
 const translating = ref(false)
 const translatorUnavailable = ref(false)
@@ -140,6 +143,7 @@ function swapTranslationLanguages() {
 
 watch([translationText, sourceLanguage], () => {
   translationResult.value = null
+  translationChoice.value = null
   translationError.value = ''
 })
 
@@ -147,6 +151,7 @@ async function translateText() {
   if (!translationText.value.trim() || translating.value) return
   translating.value = true
   translationResult.value = null
+  translationChoice.value = null
   translationError.value = ''
   try {
     const response = await fetch('/api/translate', {
@@ -219,20 +224,7 @@ onUnmounted(() => {
         <div v-else ref="messageList" class="message-list">
           <article v-for="message in messages" :key="message.id" class="message" :class="message.role">
             <p v-if="message.role === 'user'">{{ message.text }}</p>
-            <template v-else>
-              <section class="tutor-section">
-                <h2>Corrected text</h2>
-                <p>{{ message.response.corrected_text }}</p>
-              </section>
-              <section class="tutor-section">
-                <h2>Explanation</h2>
-                <p>{{ message.response.explanation_pt }}</p>
-              </section>
-              <section v-if="replyEnabled && message.response.reply_en" class="tutor-section">
-                <h2>Reply</h2>
-                <p>{{ message.response.reply_en }}</p>
-              </section>
-            </template>
+            <TutorFeedback v-else :response="message.response" :reply-enabled="replyEnabled" />
           </article>
           <p v-if="!messages.length && !sending" class="empty-history">No messages yet.</p>
           <p v-if="sending" class="assistant-loading">LinguaForge is thinking...</p>
@@ -294,16 +286,14 @@ onUnmounted(() => {
       <p v-if="translatorUnavailable" class="tutor-unavailable" role="alert">
         Translator is unavailable. Start llama-server and try again.
       </p>
-      <div v-if="translationResult" class="translation-result">
-        <section>
-          <h2>Translation</h2>
-          <p>{{ translationResult.translation }}</p>
-        </section>
-        <section v-if="translationResult.interpretation_pt">
-          <h2>Meaning</h2>
-          <p>{{ translationResult.interpretation_pt }}</p>
-        </section>
-      </div>
+      <TranslationResult
+        v-if="translationResult"
+        v-model="translationChoice"
+        :result="translationResult"
+        :text="translationText"
+        :source-language="sourceLanguage"
+        :target-language="targetLanguage"
+      />
     </section>
 
     <AppDialog v-if="chatPendingDeletion" labelled-by="delete-chat-title" :busy="deleting" @close="chatPendingDeletion = null">

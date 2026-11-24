@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import datetime, timezone
 import sqlite3
 from threading import Barrier
@@ -74,7 +75,7 @@ def test_renames_a_chat_and_persists_the_new_title(tmp_path):
     assert SqliteChatStore(database_path).list_chats()[0].title == "Travel plans"
 
 
-def _turn(chat_id):
+def _turn(chat_id, *, meaning_pt="Você conta que foi trabalhar."):
     return (
         UserMessage(chat_id=chat_id, text="I went to work."),
         AssistantMessage(
@@ -83,6 +84,7 @@ def _turn(chat_id):
                 corrected_text="I went to work.",
                 explanation_pt="A frase já está correta.",
                 reply_en="How was work?",
+                meaning_pt=meaning_pt,
             ),
         ),
     )
@@ -128,6 +130,33 @@ def test_turn_survives_reopening_the_store(tmp_path):
     store.add_turn(*turn, expected_last_message_id=None)
 
     assert SqliteChatStore(path).list_messages(chat.id) == turn
+
+
+def test_upgrades_legacy_chat_database_and_keeps_its_existing_turn(tmp_path):
+    path = tmp_path / "chats.sqlite3"
+    store = SqliteChatStore(path)
+    chat = Chat()
+    store.create_chat(chat)
+    old_turn = _turn(chat.id, meaning_pt=None)
+    store.add_turn(*old_turn, expected_last_message_id=None)
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute("ALTER TABLE messages DROP COLUMN meaning_pt")
+
+    first_open = Barrier(2)
+
+    def reopen_legacy_database(_):
+        first_open.wait(timeout=5)
+        return SqliteChatStore(path)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        reopened, other_connection = pool.map(reopen_legacy_database, range(2))
+    assert reopened.list_messages(chat.id) == old_turn
+    assert other_connection.list_chats() == (chat,)
+
+    new_turn = _turn(chat.id)
+    reopened.add_turn(*new_turn, expected_last_message_id=old_turn[-1].id)
+
+    assert SqliteChatStore(path).list_messages(chat.id) == (*old_turn, *new_turn)
 
 
 def test_rolls_back_the_user_message_if_saving_the_assistant_fails(tmp_path):

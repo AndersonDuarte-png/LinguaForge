@@ -72,7 +72,7 @@ class SqliteChatStore:
         if limit is not None and limit < 1:
             raise ValueError("O limite deve ser positivo.")
         query = """
-            SELECT id, role, text, corrected_text, explanation_pt, reply_en, created_at
+            SELECT id, role, text, corrected_text, explanation_pt, reply_en, meaning_pt, created_at
             FROM messages
             WHERE chat_id = ?
         """
@@ -127,13 +127,14 @@ class SqliteChatStore:
     @staticmethod
     def _insert_message(connection: sqlite3.Connection, message: ChatMessage) -> None:
         if isinstance(message, UserMessage):
-            fields = (message.text, None, None, None)
+            fields = (message.text, None, None, None, None)
         elif isinstance(message, AssistantMessage):
             fields = (
                 None,
                 message.response.corrected_text,
                 message.response.explanation_pt,
                 message.response.reply_en,
+                message.response.meaning_pt,
             )
         else:
             raise TypeError("Tipo de mensagem não suportado.")
@@ -141,8 +142,8 @@ class SqliteChatStore:
             connection.execute(
                 """
                 INSERT INTO messages (
-                    id, chat_id, role, text, corrected_text, explanation_pt, reply_en, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    id, chat_id, role, text, corrected_text, explanation_pt, reply_en, meaning_pt, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     str(message.id),
@@ -166,6 +167,8 @@ class SqliteChatStore:
         with closing(self._connect()) as connection, connection:
             connection.executescript(
                 """
+                BEGIN IMMEDIATE;
+
                 CREATE TABLE IF NOT EXISTS chats (
                     id TEXT PRIMARY KEY,
                     title TEXT NOT NULL,
@@ -181,10 +184,14 @@ class SqliteChatStore:
                     corrected_text TEXT,
                     explanation_pt TEXT,
                     reply_en TEXT,
+                    meaning_pt TEXT,
                     created_at TEXT NOT NULL
                 );
                 """
             )
+            columns = {column[1] for column in connection.execute("PRAGMA table_info(messages)")}
+            if "meaning_pt" not in columns:
+                connection.execute("ALTER TABLE messages ADD COLUMN meaning_pt TEXT")
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.database_path)
@@ -197,7 +204,7 @@ class SqliteChatStore:
 
     @staticmethod
     def _message_from_row(chat_id: UUID, row: tuple[object, ...]) -> ChatMessage:
-        message_id, role, text, corrected_text, explanation_pt, reply_en, created_at = row
+        message_id, role, text, corrected_text, explanation_pt, reply_en, meaning_pt, created_at = row
         if role == "user":
             return UserMessage(
                 id=UUID(str(message_id)),
@@ -212,6 +219,7 @@ class SqliteChatStore:
                 corrected_text=str(corrected_text),
                 explanation_pt=str(explanation_pt),
                 reply_en=str(reply_en),
+                meaning_pt=str(meaning_pt) if meaning_pt is not None else None,
             ),
             created_at=SqliteChatStore._read_datetime(str(created_at)),
         )

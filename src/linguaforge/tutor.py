@@ -12,8 +12,9 @@ class TutorRequest:
 
 @dataclass(frozen=True)
 class TutorResponse:
-    """Correção, explicação e resposta de continuidade de um turno do tutor."""
+    """Correção, explicação, sentido e continuação de um turno do tutor."""
 
     corrected_text: str  # Mensagem do aluno corrigida em inglês.
     explanation_pt: str  # Explicação breve em português.
     reply_en: str  # Continuação em inglês; vazia quando Reply estiver desabilitado.
+    meaning_pt: str | None = None  # Ausente nas respostas salvas antes deste campo.

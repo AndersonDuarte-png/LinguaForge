@@ -77,6 +77,16 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .translation-result section { border-radius: 12px; padding: 18px; background: #252934; }
 .translation-result h2 { margin: 0 0 8px; color: #aeb3ff; font-size: .8rem; letter-spacing: .05em; text-transform: uppercase; }
 .translation-result p { overflow-wrap: anywhere; margin: 0; color: #e8e9ee; white-space: pre-wrap; }
+.translation-mark { padding: 0 .1em; border-radius: 3px; color: #fff1c4; background: #55441e; text-decoration: underline; text-underline-offset: .15em; }
+.translation-mark-context { color: #e2ddff; background: #463a70; text-decoration-style: dashed; }
+.translation-interpretations { display: grid; gap: 12px; margin: 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
+.translation-interpretations + p { margin-top: 12px; }
+.translation-interpretation-kind { display: inline-block; margin-inline-start: 8px; color: #bfc3ce; font-size: .875rem; }
+.translation-interpretations li p { margin-top: 3px; }
+.translation-choices { min-width: 0; display: grid; gap: 8px; margin: 0; padding: 12px 16px 14px; border: 1px solid #3a3f4c; border-radius: 12px; }
+.translation-choices legend { padding-inline: 4px; color: #aeb3ff; font-weight: 600; }
+.translation-choices label { display: flex; align-items: baseline; gap: 8px; padding: 6px 0; cursor: pointer; overflow-wrap: anywhere; }
+.translation-choices input { flex: none; margin: 0; accent-color: #aeb3ff; }
 @media (max-width: 900px) {
   .sidebar { width: 180px; flex-basis: 180px; }
   .sidebar-header { gap: 12px; }

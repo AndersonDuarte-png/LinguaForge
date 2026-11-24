@@ -11,7 +11,7 @@ from linguaforge.llama_cpp import (
 )
 from linguaforge.sqlite_store import SqliteChatStore
 from linguaforge.tutor import TutorResponse
-from linguaforge.translation import TranslationResponse
+from linguaforge.translation import SourceInterpretation, TranslationAlternative, TranslationResponse
 from linguaforge.web import create_app
 
 
@@ -25,6 +25,7 @@ class FakeTutor:
             corrected_text="I went to work.",
             explanation_pt="O passado de 'go' é 'went'.",
             reply_en="How was your day at work?" if include_reply else "",
+            meaning_pt="Você conta que foi trabalhar.",
         )
 
     def is_available(self):
@@ -96,6 +97,7 @@ def test_returns_user_and_structured_assistant_messages(tmp_path):
     assert messages[0]["text"] == "I goed to work."
     assert messages[1]["role"] == "assistant"
     assert messages[1]["response"]["reply_en"] == "How was your day at work?"
+    assert messages[1]["response"]["meaning_pt"] is None
 
 
 def test_adds_a_user_message_to_the_selected_chat(tmp_path):
@@ -121,7 +123,11 @@ def test_can_disable_the_tutor_reply_for_one_message(tmp_path):
     )
 
     assert response.status_code == 201
-    assert response.json()["assistant_message"]["response"]["reply_en"] == ""
+    feedback = response.json()["assistant_message"]["response"]
+    assert feedback["reply_en"] == ""
+    assert feedback["meaning_pt"] == "Você conta que foi trabalhar."
+    history = client.get(f"/api/chats/{chat_id}/messages").json()
+    assert history[-1]["response"] == feedback
 
 
 def test_keeps_the_chat_unchanged_when_the_tutor_is_unavailable(tmp_path):
@@ -157,8 +163,36 @@ def test_translates_without_creating_a_chat_or_message(tmp_path):
     assert response.json() == {
         "translation": "Como você está?",
         "interpretation_pt": "Saudação informal.",
+        "interpretations": [],
+        "alternatives": [],
     }
     assert client.get("/api/chats").json() == []
+
+
+def test_returns_source_marks_and_all_translation_choices(tmp_path):
+    class TranslatorWithChoices:
+        def translate(self, request):
+            assert request.text == "A manga esta suja."
+            return TranslationResponse(
+                "", "", (SourceInterpretation(8, 12, "esta", "está", "typo", ""),),
+                (
+                    TranslationAlternative("Parte da roupa", "The sleeve is dirty."),
+                    TranslationAlternative("Fruta", "The mango is dirty."),
+                ),
+            )
+
+    client = TestClient(create_app(tmp_path / "chats.sqlite3", translator=TranslatorWithChoices()))
+    response = client.post("/api/translate", json={
+        "text": "A manga esta suja.", "source_language": "pt", "target_language": "en",
+    })
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["translation"] == ""
+    assert result["interpretations"] == [
+        {"start": 8, "end": 12, "original": "esta", "interpreted_as": "está", "kind": "typo", "reason_pt": ""},
+    ]
+    assert [option["translation"] for option in result["alternatives"]] == ["The sleeve is dirty.", "The mango is dirty."]
 
 
 def test_sends_only_recent_history_from_the_selected_chat_to_the_tutor(tmp_path):

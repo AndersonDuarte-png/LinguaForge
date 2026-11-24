@@ -26,10 +26,11 @@ def validate_tutor_response(
             (
                 ("corrected_text", response.corrected_text),
                 ("explanation_pt", response.explanation_pt),
+                ("meaning_pt", response.meaning_pt),
             )
             + ((("reply_en", response.reply_en),) if require_reply else ())
         )
-        if not value.strip()
+        if not value or not value.strip()
     )
 
     if not require_reply and response.reply_en != "":

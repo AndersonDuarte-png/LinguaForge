@@ -79,7 +79,7 @@ def create_app(
         return {"available": local_tutor.is_available()}
 
     @app.post("/api/translate")
-    def translate(payload: TranslationInput) -> dict[str, str]:
+    def translate(payload: TranslationInput) -> dict[str, object]:
         if not payload.text.strip():
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Text is empty.")
         try:
