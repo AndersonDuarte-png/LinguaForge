@@ -243,7 +243,7 @@ def test_gpu_layers_default_and_env_priority(tmp_path, monkeypatch):
     monkeypatch.setattr("linguaforge.desktop_runtime.is_healthy", healthy)
     monkeypatch.setattr("linguaforge.platform.spawn_process", spawn)
 
-    managed = start_or_reuse_model(config, timeout=1)
+    managed = start_or_reuse_model(config, port=_free_port(), timeout=1)
     managed.close()
     index = captured["command"].index("--gpu-layers")
     assert captured["command"][index + 1] == platform.default_gpu_layers()
@@ -251,7 +251,7 @@ def test_gpu_layers_default_and_env_priority(tmp_path, monkeypatch):
     monkeypatch.setenv("LLAMA_GPU_LAYERS", "7")
     captured.clear()
     calls["n"] = 0
-    managed = start_or_reuse_model(config, timeout=1)
+    managed = start_or_reuse_model(config, port=_free_port(), timeout=1)
     managed.close()
     index = captured["command"].index("--gpu-layers")
     assert captured["command"][index + 1] == "7"

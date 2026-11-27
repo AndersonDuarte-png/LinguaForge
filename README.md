@@ -19,12 +19,12 @@ A aplicação usa apenas `127.0.0.1:8000` (interface/API) e `127.0.0.1:8080` (mo
 
 ## Aplicativo desktop
 
-Para instalar a versão desktop no Pop!_OS 24.04 amd64, use o pacote gerado em `dist/linguaforge_0.1.0_amd64.deb`. As instruções de instalação, preparação única dos caminhos do modelo/backend, importação de chats, atualização e remoção estão em [instalacao-desktop.md](docs/instalacao-desktop.md).
+A V1 textual foi concluída e validada no Pop!_OS 24.04 amd64. Use o pacote gerado em `dist/linguaforge_0.1.0_amd64.deb`. As instruções de instalação, preparação dos caminhos do modelo/backend, importação de chats, atualização e remoção estão em [instalacao-desktop.md](docs/instalacao-desktop.md).
 
 ## Funcionalidades da V1
 
 - Chats independentes com histórico local; criação, título editável e exclusão com confirmação.
-- Correção em inglês, explicação em português e continuação opcional em inglês.
+- Correção em inglês, explicação e sentido em português e continuação opcional em inglês.
 - `Settings → Enable Reply` controla a continuação. A preferência fica no navegador; desativar oculta Replies anteriores e impede a geração nos próximos turnos.
 - `Translate` traduz entre inglês e português sem salvar conteúdo nos chats.
 - `Enter` envia; `Shift+Enter` insere uma nova linha. Rascunhos ficam separados por chat enquanto a página está aberta.
@@ -79,4 +79,4 @@ uv run --no-sync python scripts/generate_manual_test_pdf.py
 
 O modelo pode errar uma correção, interpretação ou informação mesmo quando o formato da resposta é válido. A validação determinística verifica estrutura e semelhança do texto; ela não comprova precisão pedagógica. Textos ou conversas que excedam a capacidade do modelo podem gerar erro controlado; respostas truncadas não são salvas como completas.
 
-A V1 possui pacote `.deb` inicial para Pop!_OS 24.04 amd64; áudio continua fora do escopo. A detecção de GPU dentro de ambientes integrados pode diferir do terminal nativo; o pacote deve ser instalado e executado pelo sistema nativo.
+Áudio continua fora do escopo da V1. A detecção de GPU dentro de ambientes integrados pode diferir do terminal nativo. Instale e execute o pacote pelo sistema nativo.

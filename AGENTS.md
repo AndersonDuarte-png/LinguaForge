@@ -399,9 +399,9 @@ Na dúvida, apresente:
 3. impacto;
 4. recomendação.
 
-## Estado da V1 e próximo marco
+## Estado da V1
 
-A prioridade atual é concluir a V1 textual.
+A V1 textual está concluída para Pop!_OS 24.04 amd64. A verificação do instalador mais recente para Windows 11 com AMD segue como pendência de distribuição dessa plataforma.
 
 Decisões e validações já realizadas:
 
@@ -476,6 +476,16 @@ A etapa 4 foi concluída em 21/09/2026: `scripts/build_deb.sh` gera `dist/lingua
 Após a primeira instalação, a janela desktop identifica a ausência do modelo ou backend e mostra `Initial setup`. Ela permite selecionar os recursos locais já existentes, valida os caminhos e continua a inicialização sem abrir um terminal nem reiniciar a aplicação. O fluxo não procura, baixa, copia ou move arquivos; o comando `--configure-resources` permanece disponível apenas como alternativa de diagnóstico.
 
 Quando a inicialização do tutor falha após a configuração, a janela oferece `Configure local resources` e retorna aos campos na própria sessão para corrigir os caminhos e tentar novamente.
+
+Fechamento da V1 para Pop!_OS em 26/11/2026:
+
+- a recuperação de uma falha com caminhos já salvos permite escolher um novo backend e iniciar o tutor na mesma janela. O teste de regressão cobre seleção, gravação do caminho e nova tentativa;
+- o tutor revisa a frase inteira e pede confirmação quando o sentido de `like time it` fica em aberto. O teste de transporte preserva acentos, cedilha e outros caracteres Unicode. A amostra de 20 respostas passou de 6 para 18 acertos. As 12 variações do caso reportado passaram. Duas respostas de outro caso ainda deixaram uma vírgula entre orações independentes;
+- passaram 217 testes Python, incluindo casos com o Qwen local, e 16 testes da interface. Quatro testes específicos do Windows foram pulados no Linux;
+- o pacote `dist/linguaforge_0.1.0_amd64.deb` foi validado com abertura da janela, persistência do WebView e simulação de instalação, atualização e remoção em ambiente isolado. A correção mais recente do tutor também passou pelo teste da API no executável extraído do pacote;
+- o port Windows está na `main`. Para concluir a distribuição atualizada nessa plataforma, confirmar ou gerar o `.exe` com as melhorias de novembro e validar o instalador no Windows 11 com AMD.
+
+O [projeto LinguaForge no Linear](https://linear.app/compraleve-anderson/project/linguaforge-e72bfa50e16c) é o quadro de acompanhamento das próximas entregas. A ficha [COM-83 — V1 textual entregue no Pop!_OS](https://linear.app/compraleve-anderson/issue/COM-83/v1-textual-entregue-no-pop-os) está concluída.
 
 Áudio permanece fora do escopo da V1.
 

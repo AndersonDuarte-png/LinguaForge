@@ -33,6 +33,18 @@ def test_qwen_preserves_the_tutors_informal_register(model_url, text, corrected,
     assert re.search(r"intens|ênfase|enfat|reforç|entusias", response.meaning_pt or "", re.IGNORECASE), response.meaning_pt
 
 
+@pytest.mark.parametrize("include_reply", [False, True])
+def test_qwen_repairs_the_whole_walk_sentence_and_asks_about_timing(model_url, include_reply):
+    response = LlamaCppTutor(base_url=model_url).respond(
+        TutorRequest("I do short walking, I like time it"), include_reply=include_reply
+    )
+
+    assert re.search(r"\b(?:take|go for) short walks(?:[.;]|,? and)\s", response.corrected_text, re.IGNORECASE), response
+    assert response.explanation_pt.startswith("Uma possibilidade")
+    assert "cronometrar" in (response.meaning_pt or "") and (response.meaning_pt or "").endswith("?")
+    assert bool(response.reply_en) == include_reply
+
+
 @pytest.mark.parametrize(
     "source,target,text,expected,excluded",
     [

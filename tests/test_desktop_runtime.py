@@ -4,10 +4,12 @@ from dataclasses import replace
 from pathlib import Path
 import socket
 import sys
+from types import SimpleNamespace
 
 import pytest
 
-from linguaforge.config import get_config
+from linguaforge import desktop_app, platform
+from linguaforge.config import get_config, save_resource_paths
 from linguaforge.desktop_app import _SetupBridge, resources_are_ready
 from linguaforge.desktop_runtime import DesktopStartupError, InstanceLock, start_or_reuse_model
 
@@ -29,6 +31,7 @@ def test_existing_healthy_model_is_reused_without_validating_files(monkeypatch, 
 
 def test_missing_model_fails_before_starting_process(monkeypatch, tmp_path):
     monkeypatch.setattr("linguaforge.desktop_runtime.is_healthy", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr("linguaforge.desktop_runtime._port_is_free", lambda *_args: True)
     config = replace(get_config(installed=False), model_path=tmp_path / "missing.gguf")
     with pytest.raises(DesktopStartupError, match="Arquivo necessário"):
         start_or_reuse_model(config, timeout=0.1)
@@ -123,6 +126,89 @@ def test_setup_server_picker_filters_for_the_server_executable(tmp_path):
     assert bridge.select_server() == str(selected)
     assert bridge.window.dialog_type == Webview.FileDialog.OPEN
     assert bridge.window.file_types == ("All files (*)",)
+
+
+def test_saved_resources_can_be_reconfigured_after_startup_failure(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "config"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "data"))
+    for name in ("LINGUAFORGE_MODEL_PATH", "LINGUAFORGE_LLAMA_SERVER", "LINGUAFORGE_CUDA_RUNTIME_DIR"):
+        monkeypatch.delenv(name, raising=False)
+
+    (tmp_path / "index.html").touch()
+    model = tmp_path / "model.gguf"
+    model.touch()
+    server_name = platform.valid_server_names()[0]
+    original_server = tmp_path / "original" / server_name
+    replacement_server = tmp_path / "replacement" / server_name
+    for server in (original_server, replacement_server):
+        server.parent.mkdir()
+        server.touch()
+        server.chmod(0o755)
+    config_dir = get_config(installed=True).config_dir
+    save_resource_paths(config_dir, model_path=model, llama_server_path=original_server)
+
+    class Window:
+        def load_html(self, page):
+            self.page = page
+
+        def create_file_dialog(self, *_args, **_kwargs):
+            return (replacement_server,)
+
+        def load_url(self, url):
+            self.url = url
+
+    windows = []
+
+    def create_window(_title, *, html, js_api, **_kwargs):
+        window = Window()
+        window.load_html(html)
+        window.api = js_api
+        windows.append(window)
+        return window
+
+    def run_webview(start, **_kwargs):
+        (window,) = windows
+        start()
+        assert "Configure local resources" in window.page
+        assert window.api.open_setup() == {"ok": True}
+        assert "Initial setup" in window.page
+        selected = window.api.select_server()
+        assert selected == str(replacement_server)
+        assert window.api.save_resources(str(model), selected, "") == {"ok": True}
+        assert window.url == "http://127.0.0.1:18765"
+        assert windows == [window]
+
+    attempts = []
+
+    def start_model(config, **_kwargs):
+        attempts.append(config.llama_server_path)
+        if config.llama_server_path == original_server:
+            raise DesktopStartupError("O backend original falhou ao iniciar.")
+
+    # Executa a inicialização em série para controlar as duas tentativas do teste.
+    class ImmediateThread:
+        def __init__(self, *, target, args, daemon):
+            self.target = target
+            self.args = args
+
+        def start(self):
+            self.target(*self.args)
+
+    webview = SimpleNamespace(create_window=create_window, start=run_webview, FileDialog=SimpleNamespace(OPEN=1))
+    monkeypatch.setitem(sys.modules, "webview", webview)
+    monkeypatch.setattr(sys, "argv", ["linguaforge"])
+    monkeypatch.setattr(desktop_app, "get_config", lambda **options: replace(get_config(**options), frontend_dir=tmp_path))
+    monkeypatch.setattr(desktop_app, "_serve_api", lambda *_args: (None, None, None))
+    monkeypatch.setattr(desktop_app, "start_or_reuse_model", start_model)
+    monkeypatch.setattr(desktop_app, "threading", SimpleNamespace(Thread=ImmediateThread))
+
+    desktop_app.main()
+
+    assert attempts == [original_server, replacement_server]
+    assert get_config(installed=True).llama_server_path == replacement_server
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Lifecycle do llama-server ainda é POSIX.")

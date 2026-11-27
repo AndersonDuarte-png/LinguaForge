@@ -45,6 +45,12 @@ Abra **LinguaForge** pelo menu de aplicativos ou execute `linguaforge`. A janela
 
 Chats ficam em `~/.local/share/linguaforge/chats.sqlite3`; logs do backend ficam em `~/.local/state/linguaforge/llama-server.log`. Para atualizar, instale o próximo `.deb` com `sudo apt install ./novo-pacote.deb`. Para remover o aplicativo, use `sudo apt remove linguaforge`; chats, configuração e modelo permanecem no computador.
 
+Se o pacote corrigido tiver a mesma versão da instalação atual, feche o LinguaForge e reinstale a partir da raiz do repositório.
+
+```sh
+sudo apt install --reinstall ./dist/linguaforge_0.1.0_amd64.deb
+```
+
 Para uma execução de diagnóstico sem GPU, use `LLAMA_GPU_LAYERS=0 linguaforge`. A configuração padrão usa todas as camadas compatíveis com GPU, contexto de 4.096 tokens e um slot. Na validação do pacote com o Qwen carregado, a RTX 4060 usou 3.263 MiB de VRAM, abaixo da meta aproximada de 6 GB.
 
 ## Construir e validar

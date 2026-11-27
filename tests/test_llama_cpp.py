@@ -71,6 +71,122 @@ def test_sends_the_tutor_contract_to_the_local_server(monkeypatch, tutor_request
     ]
 
 
+def test_preserves_unicode_in_tutor_input_and_portuguese_feedback(monkeypatch):
+    original = "I’m go for a walk with João in São Paulo. 🙂"
+    fields = {
+        "corrected_text": "I’m going for a walk with João in São Paulo. 🙂",
+        "explanation_pt": "Use ‘going’ após ‘I’m’ para indicar uma ação em andamento.",
+        "meaning_pt": "Você vai caminhar com João em São Paulo — ótimo! 🙂",
+        "reply_en": "",
+    }
+
+    def fake_urlopen(request, timeout):
+        assert json.loads(request.data)["messages"][-1]["content"] == original
+        envelope = {"choices": [{"message": {"content": json.dumps(fields, ensure_ascii=False)}}]}
+        return FakeHttpResponse(json.dumps(envelope, ensure_ascii=False).encode("utf-8"))
+
+    monkeypatch.setattr("linguaforge.llama_cpp.urlopen", fake_urlopen)
+
+    response = LlamaCppTutor().respond(TutorRequest(original), include_reply=False)
+
+    assert response == TutorResponse(**fields)
+
+
+@pytest.mark.parametrize(
+    "earlier,review",
+    [
+        (None, None),
+        ("I go for a walk most mornings.", None),
+        ("I use a timer to cook dinner.", {"reading": "duration", "evidence": "I use a stopwatch."}),
+        ("I have a good time on my walks.", {"reading": "activity", "evidence": "I have a good time on my walks."}),
+    ],
+)
+def test_flags_an_uncertain_timing_repair_even_with_reply_off(monkeypatch, earlier, review):
+    history = ()
+    replies = []
+    if earlier is not None:
+        history = (UserMessage(chat_id=Chat().id, text=earlier),)
+    if review is not None:
+        replies.append(server_response(**review))
+    replies.append(server_response(
+        corrected_text="I take short walks, I like to time them.",
+        explanation_pt="‘To’ é um artigo que acompanha ‘time’.",
+        meaning_pt="Você gosta de cronometrar suas caminhadas.",
+        reply_en="",
+    ))
+    calls = []
+
+    def fake_urlopen(request, timeout):
+        calls.append(json.loads(request.data))
+        return replies.pop(0)
+
+    monkeypatch.setattr("linguaforge.llama_cpp.urlopen", fake_urlopen)
+
+    response = LlamaCppTutor().respond(
+        TutorRequest("I do short walking, I like time it"), history=history, include_reply=False
+    )
+
+    assert response.corrected_text == "I take short walks. I like to time them."
+    assert response.meaning_pt == "Você gosta da atividade em si ou de cronometrar quanto tempo ela dura?"
+    assert response.explanation_pt.startswith("Uma possibilidade")
+    assert "‘like to time’" in response.explanation_pt and "artigo" not in response.explanation_pt
+    assert response.reply_en == ""
+    assert len(calls) == (1 if review is None else 2)
+
+
+@pytest.mark.parametrize(
+    "reading,earlier,clarified_clause,correction,meaning",
+    [
+        ("activity", "I enjoy the walks and never time them.", "I like it",
+         "I take short walks, and I like them.", "Você gosta de fazer caminhadas curtas."),
+        ("duration", "I use a stopwatch on each walk.", "I like to time it",
+         "I take short walks, and I like to time them.", "Você gosta de cronometrar suas caminhadas curtas."),
+    ],
+)
+def test_keeps_a_timing_reading_supported_by_the_learners_history(
+    monkeypatch, reading, earlier, clarified_clause, correction, meaning
+):
+    history = (UserMessage(chat_id=Chat().id, text=earlier),)
+    replies = [
+        server_response(reading=reading, evidence=earlier),
+        server_response(corrected_text=correction, explanation_pt="O contexto esclarece o sentido.",
+                        meaning_pt=meaning, reply_en=""),
+    ]
+    calls = []
+
+    def fake_urlopen(request, timeout):
+        calls.append(json.loads(request.data))
+        return replies.pop(0)
+
+    monkeypatch.setattr("linguaforge.llama_cpp.urlopen", fake_urlopen)
+
+    response = LlamaCppTutor().respond(
+        TutorRequest("I do short walking, I like time it"), history=history, include_reply=False
+    )
+
+    assert response.corrected_text == correction
+    assert response.meaning_pt == meaning
+    assert calls[-1]["messages"][-1]["content"] == f"I do short walking, {clarified_clause}"
+    assert not replies
+
+
+def test_does_not_treat_time_it_takes_as_the_timing_ambiguity(monkeypatch):
+    original = "I like time it takes to make tea."
+    history = (UserMessage(chat_id=Chat().id, text="I like making tea."),)
+    replies = [server_response(
+        corrected_text="I like the time it takes to make tea.",
+        explanation_pt="Use ‘the time’ para indicar o tempo específico.",
+        meaning_pt="Você gosta do tempo que leva para preparar chá.",
+        reply_en="",
+    )]
+    monkeypatch.setattr("linguaforge.llama_cpp.urlopen", lambda *_args, **_kwargs: replies.pop(0))
+
+    response = LlamaCppTutor().respond(TutorRequest(original), history=history, include_reply=False)
+
+    assert response.corrected_text == "I like the time it takes to make tea."
+    assert response.meaning_pt == "Você gosta do tempo que leva para preparar chá."
+
+
 def test_retries_once_after_a_response_fails_validation(monkeypatch, tutor_request, valid_fields):
     responses = [
         server_response(

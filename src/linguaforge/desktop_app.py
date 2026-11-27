@@ -321,6 +321,7 @@ def main() -> None:
                 min_size=(360, 500),
                 text_select=True,
             )
+            setup.window = window
             webview.start(lambda: start_bootstrap(config), gui=platform.webview_gui(), private_mode=False, storage_path=str(webview_data))
         stop_services()
         error = state.get("error")
